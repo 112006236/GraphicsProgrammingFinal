@@ -24,5 +24,5 @@ float emit=texture(normals,uv).a;vec3 c=.1*am.rgb*base*a+base*emit;
 if(dirOn)c+=blinn(N,V,sunDir,base,m.rgb,m.a,.7,.2)*sunPower*sv;
 if(pointOn){vec3 d=lightPos-p;float r=length(d);c+=blinn(N,V,d/max(r,.001),base,m.rgb,m.a,.7,.2)*pointPower/(1+.7*r+.14*r*r)*pv;}
 if(areaOn){vec3 axis=mat3(areaRotation)*vec3(1,0,0);for(int i=0;i<6;i++){vec3 q=areaCenter+mat3(areaRotation)*vec3(0,(float(i/2)-1)*.47,(float(i%2)-.5)*.48);vec3 d=q-p;float r=length(d);vec3 L=d/max(r,.001);float emitter=max(dot(-L,axis),0);c+=blinn(N,V,L,base,m.rgb,m.a,1,.2)*vec3(.8,.6,0)*areaPower*emitter*areaVisibility(p,N,i)/(6*(.7+2.1*r*r));}}
-if(volumeOn){vec4 clip=projection*view*vec4(volumePos,1);if(clip.w>0){vec2 source=clip.xy/clip.w*.5+.5,delta=(uv-source)*fog/100.,st=uv;float decay=1,scatter=0;for(int i=0;i<100;i++){st-=delta;scatter+=mask(st,source)*decay*.58767*.4;decay*=.96815;}c+=vec3(scatter*.2*.25);}}
+if(volumeOn){vec4 clip=projection*view*vec4(volumePos,1);if(clip.w>0){vec2 source=clip.xy/clip.w*.5+.5,delta=(uv-source)*fog/100.,st=uv;float decay=1,scatter=0;for(int i=0;i<100;i++){st-=delta;scatter+=mask(st,source)*decay*.58767*.4;decay*=.96815;}c+=vec3(scatter*.2);}}
 frag=vec4(max(c,0),1);}
