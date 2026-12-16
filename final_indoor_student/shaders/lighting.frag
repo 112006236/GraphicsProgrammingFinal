@@ -1,28 +1,374 @@
 #version 410 core
-in vec2 uv;out vec4 frag;
-uniform sampler2D positions,normals,albedo,materials,sunDepth,ambientMap;
+
+in vec2 uv;
+out vec4 frag;
+
+uniform sampler2D positions;
+uniform sampler2D normals;
+uniform sampler2D albedo;
+uniform sampler2D materials;
+uniform sampler2D sunDepth;
+uniform sampler2D ambientMap;
 uniform samplerCube pointDepth;
 uniform sampler2DArray areaDepth;
+
 uniform mat4 areaVP[6];
-uniform mat4 view,projection,lightVP,areaRotation;
-uniform vec3 eye,sunDir,lightPos,areaCenter,volumePos;
-uniform float pointPower,areaPower,sunPower,fog;
-uniform bool shadeOn,dirOn,dirShadowOn,aoOn,pointOn,shadowOn,areaOn,volumeOn;
+uniform mat4 view;
+uniform mat4 projection;
+uniform mat4 lightVP;
+uniform mat4 areaRotation;
+
+uniform vec3 eye;
+uniform vec3 sunDir;
+uniform vec3 lightPos;
+uniform vec3 areaCenter;
+uniform vec3 volumePos;
+
+uniform float pointPower;
+uniform float areaPower;
+uniform float sunPower;
+uniform float fog;
+
+uniform bool shadeOn;
+uniform bool dirOn;
+uniform bool dirShadowOn;
+uniform bool aoOn;
+uniform bool pointOn;
+uniform bool shadowOn;
+uniform bool areaOn;
+uniform bool volumeOn;
+
 uniform int debugMode;
-float sunVolumeVisibility(vec3 p){vec4 q=lightVP*vec4(p,1);vec3 s=q.xyz/q.w*.5+.5;if(any(lessThan(s,vec3(0)))||any(greaterThan(s,vec3(1))))return 1.0;return s.z-.001<=texture(sunDepth,s.xy).r?1.0:0.0;}
-float sunVisibility(vec3 p,vec3 N){vec4 q=lightVP*vec4(p,1);vec3 s=q.xyz/q.w*.5+.5;if(any(lessThan(s,vec3(0)))||any(greaterThan(s,vec3(1))))return 1.0;float v=0;vec2 texel=1.0/vec2(textureSize(sunDepth,0));float bias=max(.0025,.006*(1-dot(N,sunDir)));for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++)v+=s.z-bias<=texture(sunDepth,s.xy+vec2(x,y)*texel).r?1:0;return v/9;}
-float pointVisibility(vec3 p,float bias){vec3 delta=p-lightPos;float d=length(delta);if(d<.035)return 1.0;return d-bias<=texture(pointDepth,delta).r*10?1.0:0.0;}
-float softPoint(vec3 p,vec3 N){vec3 delta=p-lightPos;float dist=length(delta);vec3 D=normalize(delta);vec3 T=normalize(cross(D,abs(D.y)>.95?vec3(1,0,0):vec3(0,1,0)));vec3 B=cross(D,T);float v=0;float bias=.012+.040*(1-max(dot(N,-D),0));vec3 offsetP=p+N*.012;float depth=length(offsetP-lightPos);for(int i=0;i<7;++i){float angle=float(i)*2.399963;vec3 o=i==0?vec3(0):.008*dist*(cos(angle)*T+sin(angle)*B);v+=depth-bias<=texture(pointDepth,offsetP-lightPos+o).r*10?1.0:0.0;}return v/7;}
-float areaVisibility(vec3 p,vec3 N,int i){vec4 q=areaVP[i]*vec4(p+N*.012,1);if(q.w<=0)return 1.0;vec3 s=q.xyz/q.w*.5+.5;if(any(lessThan(s,vec3(0)))||any(greaterThan(s,vec3(1))))return 1.0;float v=0;for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++)v+=s.z-.0016<=texture(areaDepth,vec3(s.xy+vec2(x,y)/512.0,float(i))).r?1.0:0.0;return v/9;}
-vec2 projectUV(vec3 p){vec4 q=projection*view*vec4(p,1);return q.xy/q.w*.5+.5;}
-float ambientOcclusion(vec3 p,vec3 N){vec3 T=normalize(cross(N,abs(N.y)>.95?vec3(1,0,0):vec3(0,1,0)));vec3 B=cross(N,T);float noise=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453);float occ=0;for(int i=0;i<64;i++){float f=(float(i)+.5)/64;float z=.18+.8*f;float a=float(i)*2.399963+noise*6.283185;vec3 dir=T*cos(a)*sqrt(1-z*z)+B*sin(a)*sqrt(1-z*z)+N*z;vec3 sampleP=p+dir*(.5*f);vec2 st=projectUV(sampleP);if(any(lessThan(st,vec2(0)))||any(greaterThan(st,vec2(1))))continue;vec4 actual=texture(positions,st);if(actual.a<.5)continue;float sampleZ=(view*vec4(sampleP,1)).z;float actualZ=(view*vec4(actual.xyz,1)).z;float range=1-smoothstep(.14,.55,length(actual.xyz-p));occ+=(actualZ>sampleZ+.025?1:0)*range;}return clamp(1-occ/64*1.65,.28,1);}
-vec3 blinn(vec3 N,vec3 V,vec3 L,vec3 base,vec3 spec,float shine,float kd,float ks){float d=max(dot(N,L),0);vec3 H=normalize(L+V);return kd*base*d+ks*spec*pow(max(dot(N,H),0),max(shine,1))*step(.001,d);}
-float mask(vec2 st,vec2 source){if(any(lessThan(st,vec2(0)))||any(greaterThan(st,vec2(1))))return 0.0;vec4 hit=texture(positions,st);float open=(hit.a<.5||hit.a>1.5)?1:0;float spot=exp(-dot(st-source,st-source)*1800);return open*(.19+spot);}
-void main(){vec4 pp=texture(positions,uv);if(pp.a<.5){frag=vec4(.19,.19,.19,1);return;}vec3 p=pp.xyz,N=normalize(texture(normals,uv).xyz),base=texture(albedo,uv).rgb;vec4 m=texture(materials,uv),am=texture(ambientMap,uv);vec3 V=normalize(eye-p);float a=aoOn&&shadeOn?ambientOcclusion(p,N):1;float sv=dirOn&&dirShadowOn?sunVisibility(p,N):1;float pv=pointOn&&shadowOn?softPoint(p,N):1;
-if(debugMode==1){frag=vec4(normalize(p)*.5+.5,1);return;}if(debugMode==2){frag=vec4(N*.5+.5,1);return;}if(debugMode==3){frag=vec4(am.rgb,1);return;}if(debugMode==4){frag=vec4(base,1);return;}if(debugMode==5){frag=vec4(m.rgb,1);return;}if(debugMode==6){frag=vec4(vec3(a),1);return;}if(debugMode==7){frag=vec4(vec3(sv),1);return;}if(debugMode==8){frag=vec4(vec3(pv),1);return;}if(!shadeOn){frag=vec4(base,1);return;}
-float emit=texture(normals,uv).a;vec3 c=.1*am.rgb*base*a+base*emit;
-if(dirOn)c+=blinn(N,V,sunDir,base,m.rgb,m.a,.7,.2)*sunPower*sv;
-if(pointOn){vec3 d=lightPos-p;float r=length(d);c+=blinn(N,V,d/max(r,.001),base,m.rgb,m.a,.7,.2)*pointPower/(1+.7*r+.14*r*r)*pv;}
-if(areaOn){vec3 axis=mat3(areaRotation)*vec3(1,0,0);for(int i=0;i<6;i++){vec3 q=areaCenter+mat3(areaRotation)*vec3(0,(float(i/2)-1)*.47,(float(i%2)-.5)*.48);vec3 d=q-p;float r=length(d);vec3 L=d/max(r,.001);float emitter=max(dot(-L,axis),0);c+=blinn(N,V,L,base,m.rgb,m.a,1,.2)*vec3(.8,.6,0)*areaPower*emitter*areaVisibility(p,N,i)/(6*(.7+2.1*r*r));}}
-if(volumeOn){vec4 clip=projection*view*vec4(volumePos,1);if(clip.w>0){vec2 source=clip.xy/clip.w*.5+.5,delta=(uv-source)*fog/100.,st=uv;float decay=1,scatter=0;for(int i=0;i<100;i++){st-=delta;scatter+=mask(st,source)*decay*.58767*.4;decay*=.96815;}c+=vec3(scatter*.2);}}
-frag=vec4(max(c,0),1);}
+
+float sunVolumeVisibility(vec3 position)
+{
+    vec4 clip = lightVP * vec4(position, 1.0);
+    vec3 shadowCoord = clip.xyz / clip.w * 0.5 + 0.5;
+
+    if (any(lessThan(shadowCoord, vec3(0.0)))
+        || any(greaterThan(shadowCoord, vec3(1.0))))
+        return 1.0;
+
+    return shadowCoord.z - 0.001 <= texture(sunDepth, shadowCoord.xy).r
+        ? 1.0
+        : 0.0;
+}
+
+float sunVisibility(vec3 position, vec3 normal)
+{
+    vec4 clip = lightVP * vec4(position, 1.0);
+    vec3 shadowCoord = clip.xyz / clip.w * 0.5 + 0.5;
+
+    if (any(lessThan(shadowCoord, vec3(0.0)))
+        || any(greaterThan(shadowCoord, vec3(1.0))))
+        return 1.0;
+
+    float visibility = 0.0;
+    vec2 texel = 1.0 / vec2(textureSize(sunDepth, 0));
+    float bias = max(0.0025, 0.006 * (1.0 - dot(normal, sunDir)));
+
+    for (int x = -1; x <= 1; ++x)
+    {
+        for (int y = -1; y <= 1; ++y)
+        {
+            vec2 offset = vec2(float(x), float(y)) * texel;
+            visibility += shadowCoord.z - bias
+                       <= texture(sunDepth, shadowCoord.xy + offset).r
+                ? 1.0
+                : 0.0;
+        }
+    }
+
+    return visibility / 9.0;
+}
+
+float pointVisibility(vec3 position, float bias)
+{
+    vec3 delta = position - lightPos;
+    float distanceToLight = length(delta);
+
+    if (distanceToLight < 0.035)
+        return 1.0;
+
+    return distanceToLight - bias <= texture(pointDepth, delta).r * 10.0
+        ? 1.0
+        : 0.0;
+}
+
+float softPoint(vec3 position, vec3 normal)
+{
+    vec3 delta = position - lightPos;
+    float distanceToLight = length(delta);
+    vec3 directionToSurface = normalize(delta);
+    vec3 tangent = normalize(cross(
+        directionToSurface,
+        abs(directionToSurface.y) > 0.95
+            ? vec3(1.0, 0.0, 0.0)
+            : vec3(0.0, 1.0, 0.0)));
+    vec3 bitangent = cross(directionToSurface, tangent);
+    float visibility = 0.0;
+    float bias = 0.012 + 0.040 * (1.0 - max(dot(normal, -directionToSurface), 0.0));
+    vec3 offsetPosition = position + normal * 0.012;
+    float receiverDepth = length(offsetPosition - lightPos);
+
+    for (int i = 0; i < 7; ++i)
+    {
+        float angle = float(i) * 2.399963;
+        vec3 offset = i == 0
+            ? vec3(0.0)
+            : 0.008 * distanceToLight
+                * (cos(angle) * tangent + sin(angle) * bitangent);
+        float storedDepth = texture(pointDepth, offsetPosition - lightPos + offset).r
+                          * 10.0;
+        visibility += receiverDepth - bias <= storedDepth ? 1.0 : 0.0;
+    }
+
+    return visibility / 7.0;
+}
+
+float areaVisibility(vec3 position, vec3 normal, int lightIndex)
+{
+    vec4 clip = areaVP[lightIndex] * vec4(position + normal * 0.012, 1.0);
+    if (clip.w <= 0.0)
+        return 1.0;
+
+    vec3 shadowCoord = clip.xyz / clip.w * 0.5 + 0.5;
+    if (any(lessThan(shadowCoord, vec3(0.0)))
+        || any(greaterThan(shadowCoord, vec3(1.0))))
+        return 1.0;
+
+    float visibility = 0.0;
+    for (int x = -1; x <= 1; ++x)
+    {
+        for (int y = -1; y <= 1; ++y)
+        {
+            vec2 offset = vec2(float(x), float(y)) / 512.0;
+            float storedDepth = texture(
+                areaDepth,
+                vec3(shadowCoord.xy + offset, float(lightIndex))).r;
+            visibility += shadowCoord.z - 0.0016 <= storedDepth ? 1.0 : 0.0;
+        }
+    }
+
+    return visibility / 9.0;
+}
+
+vec2 projectUV(vec3 position)
+{
+    vec4 clip = projection * view * vec4(position, 1.0);
+    return clip.xy / clip.w * 0.5 + 0.5;
+}
+
+float ambientOcclusion(vec3 position, vec3 normal)
+{
+    vec3 tangent = normalize(cross(
+        normal,
+        abs(normal.y) > 0.95 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0)));
+    vec3 bitangent = cross(normal, tangent);
+    float noise = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233)))
+                      * 43758.5453);
+    float occlusion = 0.0;
+
+    for (int i = 0; i < 64; ++i)
+    {
+        float fraction = (float(i) + 0.5) / 64.0;
+        float z = 0.18 + 0.8 * fraction;
+        float angle = float(i) * 2.399963 + noise * 6.283185;
+        vec3 direction = tangent * cos(angle) * sqrt(1.0 - z * z)
+                       + bitangent * sin(angle) * sqrt(1.0 - z * z)
+                       + normal * z;
+        vec3 samplePosition = position + direction * (0.5 * fraction);
+        vec2 sampleUV = projectUV(samplePosition);
+
+        if (any(lessThan(sampleUV, vec2(0.0)))
+            || any(greaterThan(sampleUV, vec2(1.0))))
+            continue;
+
+        vec4 actualPosition = texture(positions, sampleUV);
+        if (actualPosition.a < 0.5)
+            continue;
+
+        float sampleZ = (view * vec4(samplePosition, 1.0)).z;
+        float actualZ = (view * vec4(actualPosition.xyz, 1.0)).z;
+        float range = 1.0 - smoothstep(
+            0.14, 0.55, length(actualPosition.xyz - position));
+        occlusion += (actualZ > sampleZ + 0.025 ? 1.0 : 0.0) * range;
+    }
+
+    return clamp(1.0 - occlusion / 64.0 * 1.65, 0.28, 1.0);
+}
+
+vec3 blinn(
+    vec3 normal,
+    vec3 viewDirection,
+    vec3 lightDirection,
+    vec3 base,
+    vec3 specular,
+    float shininess,
+    float diffuseScale,
+    float specularScale)
+{
+    float diffuse = max(dot(normal, lightDirection), 0.0);
+    vec3 halfDirection = normalize(lightDirection + viewDirection);
+    float specularFactor = pow(
+        max(dot(normal, halfDirection), 0.0),
+        max(shininess, 1.0)) * step(0.001, diffuse);
+
+    return diffuseScale * base * diffuse
+         + specularScale * specular * specularFactor;
+}
+
+float mask(vec2 texCoord, vec2 source)
+{
+    if (any(lessThan(texCoord, vec2(0.0)))
+        || any(greaterThan(texCoord, vec2(1.0))))
+        return 0.0;
+
+    vec4 hit = texture(positions, texCoord);
+    float open = (hit.a < 0.5 || hit.a > 1.5) ? 1.0 : 0.0;
+    float spot = exp(-dot(texCoord - source, texCoord - source) * 1800.0);
+    return open * (0.19 + spot);
+}
+
+void main()
+{
+    vec4 positionSample = texture(positions, uv);
+    if (positionSample.a < 0.5)
+    {
+        frag = vec4(0.19, 0.19, 0.19, 1.0);
+        return;
+    }
+
+    vec3 position = positionSample.xyz;
+    vec3 normal = normalize(texture(normals, uv).xyz);
+    vec3 base = texture(albedo, uv).rgb;
+    vec4 material = texture(materials, uv);
+    vec4 ambientSample = texture(ambientMap, uv);
+    vec3 viewDirection = normalize(eye - position);
+
+    float ao = aoOn && shadeOn ? ambientOcclusion(position, normal) : 1.0;
+    float sunVisibilityFactor = dirOn && dirShadowOn
+        ? sunVisibility(position, normal)
+        : 1.0;
+    float pointVisibilityFactor = pointOn && shadowOn
+        ? softPoint(position, normal)
+        : 1.0;
+
+    if (debugMode == 1)
+    {
+        frag = vec4(normalize(position) * 0.5 + 0.5, 1.0);
+        return;
+    }
+    if (debugMode == 2)
+    {
+        frag = vec4(normal * 0.5 + 0.5, 1.0);
+        return;
+    }
+    if (debugMode == 3)
+    {
+        frag = vec4(ambientSample.rgb, 1.0);
+        return;
+    }
+    if (debugMode == 4)
+    {
+        frag = vec4(base, 1.0);
+        return;
+    }
+    if (debugMode == 5)
+    {
+        frag = vec4(material.rgb, 1.0);
+        return;
+    }
+    if (debugMode == 6)
+    {
+        frag = vec4(vec3(ao), 1.0);
+        return;
+    }
+    if (debugMode == 7)
+    {
+        frag = vec4(vec3(sunVisibilityFactor), 1.0);
+        return;
+    }
+    if (debugMode == 8)
+    {
+        frag = vec4(vec3(pointVisibilityFactor), 1.0);
+        return;
+    }
+    if (!shadeOn)
+    {
+        frag = vec4(base, 1.0);
+        return;
+    }
+
+    float emission = texture(normals, uv).a;
+    vec3 color = 0.1 * ambientSample.rgb * base * ao + base * emission;
+
+    if (dirOn)
+    {
+        color += blinn(
+            normal, viewDirection, sunDir, base, material.rgb, material.a,
+            0.7, 0.2) * sunPower * sunVisibilityFactor;
+    }
+
+    if (pointOn)
+    {
+        vec3 lightDelta = lightPos - position;
+        float distanceToLight = length(lightDelta);
+        vec3 lightDirection = lightDelta / max(distanceToLight, 0.001);
+        float attenuation = pointPower
+            / (1.0 + 0.7 * distanceToLight
+                   + 0.14 * distanceToLight * distanceToLight);
+        color += blinn(
+            normal, viewDirection, lightDirection, base, material.rgb, material.a,
+            0.7, 0.2) * attenuation * pointVisibilityFactor;
+    }
+
+    if (areaOn)
+    {
+        vec3 axis = mat3(areaRotation) * vec3(1.0, 0.0, 0.0);
+
+        for (int i = 0; i < 6; ++i)
+        {
+            vec3 localOffset = vec3(
+                0.0,
+                (float(i / 2) - 1.0) * 0.47,
+                (float(i % 2) - 0.5) * 0.48);
+            vec3 lightPosition = areaCenter + mat3(areaRotation) * localOffset;
+            vec3 lightDelta = lightPosition - position;
+            float distanceToLight = length(lightDelta);
+            vec3 lightDirection = lightDelta / max(distanceToLight, 0.001);
+            float emitter = max(dot(-lightDirection, axis), 0.0);
+            float attenuation = areaPower * emitter
+                / (6.0 * (0.7 + 2.1 * distanceToLight * distanceToLight));
+            float visibility = areaVisibility(position, normal, i);
+            color += blinn(
+                normal, viewDirection, lightDirection, base, material.rgb,
+                material.a, 1.0, 0.2)
+                * vec3(0.8, 0.6, 0.0) * attenuation * visibility;
+        }
+    }
+
+    if (volumeOn)
+    {
+        vec4 clip = projection * view * vec4(volumePos, 1.0);
+        if (clip.w > 0.0)
+        {
+            vec2 source = clip.xy / clip.w * 0.5 + 0.5;
+            vec2 delta = (uv - source) * fog / 100.0;
+            vec2 sampleUV = uv;
+            float decay = 1.0;
+            float scatter = 0.0;
+
+            for (int i = 0; i < 100; ++i)
+            {
+                sampleUV -= delta;
+                scatter += mask(sampleUV, source) * decay * 0.58767 * 0.4;
+                decay *= 0.96815;
+            }
+
+            color += vec3(scatter * 0.2);
+        }
+    }
+
+    frag = vec4(max(color, vec3(0.0)), 1.0);
+}

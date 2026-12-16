@@ -4,7 +4,7 @@
 #include <vector>
 #include <string>
 struct Indoor {
-    bool shading=true, directional=true, dirShadow=true, normal=true, bloom=true, ao=true, point=true, pointShadow=true, ssr=true, npr=false, fxaa=true, area=true, areaPanel=true, volume=true;
+    bool shading=true, directional=true, dirShadow=true, normal=true, bloom=true, ao=true, point=true, pointShadow=true, ssr=true, npr=false, nprObjectOnly=false, fxaa=true, area=true, areaPanel=true, volume=true;
     int debug=0;
     float exposure=1.0f, pointPower=1.0f, areaPower=1.0f, sunPower=1.0f, fog=0.926f;
     glm::vec3 eye{4,1,-1.5f}, light{1.87659f,.4625f,.103928f}, areaCenter{1,.5f,-.5f}, sunEye{-2.845f,2.028f,-1.293f}, sunTarget{.542f,-.141f,-.422f}, volumePos{-14.225f,5.07f,-6.465f};

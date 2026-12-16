@@ -42,6 +42,8 @@ void on_gui(){
         ImGui::Checkbox("Real-time point shadow", &room.pointShadow);
         ImGui::Checkbox("Screen space reflection", &room.ssr);
         ImGui::Checkbox("Non-photorealistic rendering", &room.npr);
+        if(room.npr && ImGui::Button(room.nprObjectOnly ? "Edge mode: object only" : "Edge mode: final image"))
+            room.nprObjectOnly=!room.nprObjectOnly;
         ImGui::Checkbox("FXAA", &room.fxaa); ImGui::Checkbox("Area light", &room.area);
         ImGui::Checkbox("Volumetric light", &room.volume);
         ImGui::Checkbox("Show area emitter", &room.areaPanel);

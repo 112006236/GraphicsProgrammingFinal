@@ -1,6 +1,141 @@
 #version 460 core
-in vec2 uv;out vec4 color;
-layout(binding=0)uniform sampler2D positionMap;layout(binding=1)uniform sampler2D normalMap;layout(binding=2)uniform sampler2D ambientMap;layout(binding=3)uniform sampler2D diffuseMap;layout(binding=4)uniform sampler2D specularMap;layout(binding=5)uniform sampler2DArray shadowMap;
-struct Light{vec4 positionRadius;vec4 colorIntensity;};layout(std430,binding=3)readonly buffer Lights{Light lights[];};uniform int lightCount,debugMode;uniform bool shadows,cascadeColor;uniform mat4 playerView,shadowVP[3];uniform vec3 eye;
-float visibility(vec3 p,vec3 n,int layer){vec4 q=shadowVP[layer]*vec4(p+n*.05,1);vec3 t=q.xyz/q.w*.5+.5;if(any(lessThan(t,vec3(0)))||any(greaterThan(t,vec3(1))))return 1.;float v=0;vec2 d=1./vec2(textureSize(shadowMap,0).xy);for(int i=-1;i<=1;i++)for(int j=-1;j<=1;j++)v+=t.z-.0008<=texture(shadowMap,vec3(t.xy+vec2(i,j)*d,layer)).r?1.:0.;return v/9.;}
-void main(){vec4 p=texture(positionMap,uv);vec3 n=texture(normalMap,uv).rgb,a=texture(ambientMap,uv).rgb;vec4 d=texture(diffuseMap,uv),s=texture(specularMap,uv);if(p.a==0){color=vec4(0,0,0,1);return;}if(debugMode>0){vec3 c=debugMode==1?normalize(p.xyz)*.5+.5:debugMode==2?normalize(n)*.5+.5:debugMode==3?a:debugMode==4?d.rgb:s.rgb;color=vec4(c,1);return;}if(d.a>1.5){color=vec4(d.rgb,1);return;}n=normalize(n);vec3 L=normalize(vec3(.4,.5,.8)),V=normalize(eye-p.xyz);float depth=-(playerView*vec4(p.xyz,1)).z;int layer=depth<50?0:depth<200?1:2;float sh=shadows?visibility(p.xyz,n,layer):1.;float nl=max(dot(n,L),0);vec3 c=.2*a+sh*(.64*d.rgb*nl+.16*s.rgb*pow(max(dot(n,normalize(L+V)),0),s.a)*step(.001,nl));for(int i=0;i<lightCount;i++){vec3 delta=lights[i].positionRadius.xyz-p.xyz;float r=length(delta),rad=lights[i].positionRadius.w;if(r>=rad)continue;vec3 l=delta/max(r,.001);float f=pow(max(1-r/rad,0),2)*lights[i].colorIntensity.w/(1+r*r);c+=f*lights[i].colorIntensity.rgb*(d.rgb*max(dot(n,l),0)+s.rgb*pow(max(dot(n,normalize(l+V)),0),s.a));}if(cascadeColor)c=mix(c,layer==0?vec3(1,0,0):layer==1?vec3(0,1,0):vec3(0,0,1),.25);float fog=clamp((400-length(eye-p.xyz))/50,0,1);color=vec4(c*fog*fog,1);}
+
+in vec2 uv;
+out vec4 color;
+
+layout(binding = 0) uniform sampler2D positionMap;
+layout(binding = 1) uniform sampler2D normalMap;
+layout(binding = 2) uniform sampler2D ambientMap;
+layout(binding = 3) uniform sampler2D diffuseMap;
+layout(binding = 4) uniform sampler2D specularMap;
+layout(binding = 5) uniform sampler2DArray shadowMap;
+
+struct Light
+{
+    vec4 positionRadius;
+    vec4 colorIntensity;
+};
+
+layout(std430, binding = 3) readonly buffer Lights
+{
+    Light lights[];
+};
+
+uniform int lightCount;
+uniform int debugMode;
+uniform bool shadows;
+uniform bool cascadeColor;
+uniform mat4 playerView;
+uniform mat4 shadowVP[3];
+uniform vec3 eye;
+
+float visibility(vec3 position, vec3 normal, int layer)
+{
+    vec4 clip = shadowVP[layer] * vec4(position + normal * 0.05, 1.0);
+    vec3 shadowCoord = clip.xyz / clip.w * 0.5 + 0.5;
+
+    if (any(lessThan(shadowCoord, vec3(0.0)))
+        || any(greaterThan(shadowCoord, vec3(1.0))))
+        return 1.0;
+
+    float visible = 0.0;
+    vec2 texel = 1.0 / vec2(textureSize(shadowMap, 0).xy);
+
+    for (int x = -1; x <= 1; ++x)
+    {
+        for (int y = -1; y <= 1; ++y)
+        {
+            vec2 offset = vec2(float(x), float(y)) * texel;
+            float storedDepth = texture(
+                shadowMap,
+                vec3(shadowCoord.xy + offset, float(layer))).r;
+            visible += shadowCoord.z - 0.0008 <= storedDepth ? 1.0 : 0.0;
+        }
+    }
+
+    return visible / 9.0;
+}
+
+void main()
+{
+    vec4 positionSample = texture(positionMap, uv);
+    vec3 normal = texture(normalMap, uv).rgb;
+    vec3 ambient = texture(ambientMap, uv).rgb;
+    vec4 diffuse = texture(diffuseMap, uv);
+    vec4 specular = texture(specularMap, uv);
+
+    if (positionSample.a == 0.0)
+    {
+        color = vec4(0.0, 0.0, 0.0, 1.0);
+        return;
+    }
+
+    if (debugMode > 0)
+    {
+        vec3 debugColor = debugMode == 1
+            ? normalize(positionSample.xyz) * 0.5 + 0.5
+            : debugMode == 2
+                ? normalize(normal) * 0.5 + 0.5
+                : debugMode == 3
+                    ? ambient
+                    : debugMode == 4 ? diffuse.rgb : specular.rgb;
+        color = vec4(debugColor, 1.0);
+        return;
+    }
+
+    if (diffuse.a > 1.5)
+    {
+        color = vec4(diffuse.rgb, 1.0);
+        return;
+    }
+
+    normal = normalize(normal);
+    vec3 lightDirection = normalize(vec3(0.4, 0.5, 0.8));
+    vec3 viewDirection = normalize(eye - positionSample.xyz);
+    float depth = -(playerView * vec4(positionSample.xyz, 1.0)).z;
+    int layer = depth < 50.0 ? 0 : depth < 200.0 ? 1 : 2;
+    float shadowVisibility = shadows
+        ? visibility(positionSample.xyz, normal, layer)
+        : 1.0;
+    float normalLight = max(dot(normal, lightDirection), 0.0);
+    vec3 result = 0.2 * ambient
+        + shadowVisibility * (
+            0.64 * diffuse.rgb * normalLight
+            + 0.16 * specular.rgb
+                * pow(
+                    max(dot(normal, normalize(lightDirection + viewDirection)), 0.0),
+                    specular.a)
+                * step(0.001, normalLight));
+
+    for (int i = 0; i < lightCount; ++i)
+    {
+        vec3 lightDelta = lights[i].positionRadius.xyz - positionSample.xyz;
+        float distanceToLight = length(lightDelta);
+        float radius = lights[i].positionRadius.w;
+        if (distanceToLight >= radius)
+            continue;
+
+        vec3 localLightDirection = lightDelta / max(distanceToLight, 0.001);
+        float attenuation = pow(
+            max(1.0 - distanceToLight / radius, 0.0),
+            2.0) * lights[i].colorIntensity.w
+            / (1.0 + distanceToLight * distanceToLight);
+        float diffuseTerm = max(dot(normal, localLightDirection), 0.0);
+        float specularTerm = pow(
+            max(dot(normal, normalize(localLightDirection + viewDirection)), 0.0),
+            specular.a);
+        result += attenuation * lights[i].colorIntensity.rgb
+            * (diffuse.rgb * diffuseTerm + specular.rgb * specularTerm);
+    }
+
+    if (cascadeColor)
+    {
+        vec3 layerColor = layer == 0
+            ? vec3(1.0, 0.0, 0.0)
+            : layer == 1 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
+        result = mix(result, layerColor, 0.25);
+    }
+
+    float fog = clamp((400.0 - length(eye - positionSample.xyz)) / 50.0, 0.0, 1.0);
+    color = vec4(result * fog * fog, 1.0);
+}
