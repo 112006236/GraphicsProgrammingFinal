@@ -1,6 +1,95 @@
 #version 460 core
-layout(local_size_x=128)in;
-struct Instance{mat4 model;vec4 sphere;uvec4 info;};struct Command{uint count,instanceCount,firstIndex,baseVertex,baseInstance;};
-layout(std430,binding=0)readonly buffer Instances{Instance data[];};layout(std430,binding=1)writeonly buffer Visible{uint ids[];};layout(std430,binding=2)buffer Commands{Command cmd[];};
-uniform vec4 planes[6];uniform mat4 view, vp;uniform int total, mip;uniform bool occlusion,shadowPass,depthPass;layout(binding=0)uniform sampler2D pyramid;
-void main(){uint id=gl_GlobalInvocationID.x;if(id>=uint(total))return;Instance a=data[id];uint t=a.info.x;if((shadowPass&&t==0)||(depthPass&&t<3))return;vec4 p=vec4(a.sphere.xyz,1);float r=a.sphere.w;for(int j=0;j<6;j++)if(dot(planes[j],p)<-r)return;if(!shadowPass&&-(view*p).z-r>400)return;if(occlusion&&t<3){vec4 q=vp*p;if(q.w>0){vec3 ndc=q.xyz/q.w;vec2 uv=ndc.xy*.5+.5;if(all(greaterThanEqual(uv,vec2(0)))&&all(lessThan(uv,vec2(1)))){float z=textureLod(pyramid,uv,float(mip)).r;vec4 nearPoint=vp*vec4(a.sphere.xyz+normalize(vec3(view[0][2],view[1][2],view[2][2]))*r,1);if(nearPoint.w>0&&nearPoint.z/nearPoint.w*.5+.5>z+.0005)return;}}}uint index=atomicAdd(cmd[t].instanceCount,1);ids[cmd[t].baseInstance+index]=id;}
+
+layout(local_size_x = 128) in;
+
+struct Instance {
+    mat4 model;
+    vec4 sphere;
+    uvec4 info;
+};
+
+struct Command {
+    uint count, instanceCount, firstIndex, baseVertex, baseInstance;
+};
+
+layout(std430, binding = 0) readonly buffer Instances { Instance data[]; };
+layout(std430, binding = 1) writeonly buffer Visible { uint ids[]; };
+layout(std430, binding = 2) buffer Commands { Command cmd[]; };
+
+uniform vec4 planes[6];
+uniform mat4 view, projection;
+uniform int total;
+uniform bool occlusion, shadowPass, depthPass;
+layout(binding = 0) uniform sampler2D pyramid;
+
+bool isOccluded(vec3 center, float radius) {
+    vec3 viewCenter = (view * vec4(center, 1.0)).xyz;
+    vec4 nearest = projection * vec4(0.0, 0.0, viewCenter.z + radius, 1.0);
+    if (nearest.w <= 0.0 || nearest.z <= -nearest.w)
+        return false;
+
+    // Project the sphere's enclosing cube to conservatively cover its screen footprint.
+    vec2 minNdc = vec2(1.0);
+    vec2 maxNdc = vec2(-1.0);
+    for (int z = -1; z <= 1; z += 2) {
+        for (int y = -1; y <= 1; y += 2) {
+            for (int x = -1; x <= 1; x += 2) {
+                vec3 corner = viewCenter + radius * vec3(x, y, z);
+                vec4 clip = projection * vec4(corner, 1.0);
+                minNdc = min(minNdc, clip.xy / clip.w);
+                maxNdc = max(maxNdc, clip.xy / clip.w);
+            }
+        }
+    }
+
+    vec2 minUv = clamp(minNdc * 0.5 + 0.5, 0.0, 1.0);
+    vec2 maxUv = clamp(maxNdc * 0.5 + 0.5, 0.0, 1.0);
+    ivec2 size = textureSize(pyramid, 0);
+    vec2 pixelSize = (maxUv - minUv) * vec2(size);
+    float extent = max(pixelSize.x, pixelSize.y);
+    int level = clamp(int(floor(log2(max(extent, 1.0)))), 0, textureQueryLevels(pyramid) - 1);
+
+    ivec2 first = clamp(ivec2(floor(minUv * vec2(size))), ivec2(0), size - 1);
+    ivec2 last = clamp(ivec2(floor(maxUv * vec2(size))), ivec2(0), size - 1);
+    // Match the reduction shader's uneven texel footprints at odd-sized levels.
+    for (int i = 1; i <= level; ++i) {
+        ivec2 nextSize = textureSize(pyramid, i);
+        first = ((first + 1) * nextSize - 1) / size;
+        last = ((last + 1) * nextSize - 1) / size;
+        size = nextSize;
+    }
+    float farthestOccluder = 0.0;
+    for (int y = first.y; y <= last.y; ++y) {
+        for (int x = first.x; x <= last.x; ++x)
+            farthestOccluder = max(farthestOccluder, texelFetch(pyramid, ivec2(x, y), level).r);
+    }
+
+    float nearestDepth = nearest.z / nearest.w * 0.5 + 0.5;
+    // Perspective depth differences become very small for distant objects.
+    return nearestDepth > farthestOccluder + 0.000001;
+}
+
+void main() {
+    uint id = gl_GlobalInvocationID.x;
+    if (id >= uint(total))
+        return;
+
+    Instance instance = data[id];
+    uint type = instance.info.x;
+    if ((shadowPass && type == 0) || (depthPass && type < 3))
+        return;
+
+    vec4 center = vec4(instance.sphere.xyz, 1.0);
+    float radius = instance.sphere.w;
+    for (int i = 0; i < 6; ++i) {
+        if (dot(planes[i], center) < -radius)
+            return;
+    }
+    if (!shadowPass && -(view * center).z - radius > 400.0)
+        return;
+    if (occlusion && type < 3 && isOccluded(center.xyz, radius))
+        return;
+
+    uint index = atomicAdd(cmd[type].instanceCount, 1);
+    ids[cmd[type].baseInstance + index] = id;
+}

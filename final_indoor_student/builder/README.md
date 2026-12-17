@@ -8,4 +8,7 @@ cmake --build build --config Release --parallel
 .\build\Release\CG2026.exe
 ```
 
+On Windows, the executable can also be opened directly from the build folder.
+Keep the indoor project's `assets` and `shaders` folders in place.
+
 With a single-configuration generator, configure with `-DCMAKE_BUILD_TYPE=Release` and run `./build/CG2026`.

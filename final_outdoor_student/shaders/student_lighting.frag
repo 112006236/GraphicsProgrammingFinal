@@ -25,9 +25,21 @@ uniform int lightCount;
 uniform int debugMode;
 uniform bool shadows;
 uniform bool cascadeColor;
-uniform mat4 playerView;
+uniform bool clipShadowsToPlayerView;
+uniform mat4 playerViewProjection;
 uniform mat4 shadowVP[3];
 uniform vec3 eye;
+
+int cascadeForPosition(vec3 position)
+{
+    for (int layer = 0; layer < 3; ++layer)
+    {
+        vec4 clip = shadowVP[layer] * vec4(position, 1.0);
+        if (clip.w > 0.0 && all(lessThanEqual(abs(clip.xyz), vec3(clip.w))))
+            return layer;
+    }
+    return -1;
+}
 
 float visibility(vec3 position, vec3 normal, int layer)
 {
@@ -92,9 +104,12 @@ void main()
     normal = normalize(normal);
     vec3 lightDirection = normalize(vec3(0.4, 0.5, 0.8));
     vec3 viewDirection = normalize(eye - positionSample.xyz);
-    float depth = -(playerView * vec4(positionSample.xyz, 1.0)).z;
-    int layer = depth < 50.0 ? 0 : depth < 200.0 ? 1 : 2;
-    float shadowVisibility = shadows
+    int layer = (shadows || cascadeColor) ? cascadeForPosition(positionSample.xyz) : -1;
+    vec4 playerClip = playerViewProjection * vec4(positionSample.xyz, 1.0);
+    bool insidePlayerView = playerClip.w > 0.0
+        && all(lessThanEqual(abs(playerClip.xyz), vec3(playerClip.w)));
+    float shadowVisibility = shadows && layer >= 0
+        && (!clipShadowsToPlayerView || insidePlayerView)
         ? visibility(positionSample.xyz, normal, layer)
         : 1.0;
     float normalLight = max(dot(normal, lightDirection), 0.0);
@@ -128,7 +143,7 @@ void main()
             * (diffuse.rgb * diffuseTerm + specular.rgb * specularTerm);
     }
 
-    if (cascadeColor)
+    if (cascadeColor && layer >= 0)
     {
         vec3 layerColor = layer == 0
             ? vec3(1.0, 0.0, 0.0)

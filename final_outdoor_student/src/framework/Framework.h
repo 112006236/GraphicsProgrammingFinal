@@ -17,7 +17,7 @@ namespace Framework {
     struct FrameInputs {
         unsigned frame = 0;
         double time = 0;
-        int lightCount = 4;
+        int lightCount = MaxFireflies;
         Light lights[MaxFireflies];
     };
 

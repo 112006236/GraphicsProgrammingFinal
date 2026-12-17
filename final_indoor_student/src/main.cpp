@@ -1,3 +1,9 @@
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <vector>
+#endif
 #include <glad/glad.h>
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
@@ -12,9 +18,52 @@
 #include <algorithm>
 #include <exception>
 #include <cmath>
+#include <filesystem>
+#include <stdexcept>
 
 Indoor room;
 bool showPanel=true;
+
+#ifdef _WIN32
+static void showError(const char* message) {
+    std::cerr << message << std::endl;
+    MessageBoxA(nullptr, message, "Indoor architecture", MB_OK | MB_ICONERROR);
+}
+
+static void locateResources() {
+    namespace fs = std::filesystem;
+    auto hasResources = [](const fs::path& path) {
+        return fs::is_regular_file(path / "shaders" / "geometry.vert")
+            && fs::is_directory(path / "assets" / "indoor_model");
+    };
+    if (hasResources(fs::current_path()))
+        return;
+
+    std::vector<wchar_t> executable(32768);
+    const DWORD length = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
+    if (length == 0 || length >= executable.size())
+        throw std::runtime_error("Cannot determine the indoor executable location.");
+
+    fs::path path = fs::path(executable.data()).parent_path();
+    while (!path.empty()) {
+        if (hasResources(path)) {
+            fs::current_path(path);
+            return;
+        }
+        const fs::path parent = path.parent_path();
+        if (parent == path)
+            break;
+        path = parent;
+    }
+    throw std::runtime_error(
+        "Cannot find indoor shaders and assets. Keep the executable in the indoor project's build folder.");
+}
+#else
+static void showError(const char* message) {
+    std::cerr << message << std::endl;
+}
+#endif
+
 void on_gui(){
     if(!showPanel)return;
     ImGui::SetNextWindowSize(ImVec2(320,0),ImGuiCond_FirstUseEver);
@@ -89,6 +138,9 @@ static void glfw_error_callback(int error, const char* description)
 
 int main(int, char**)
 {
+#ifdef _WIN32
+    try { locateResources(); } catch (const std::exception& e) { showError(e.what()); return 1; }
+#endif
 	glfwSetErrorCallback(glfw_error_callback);
 	if (!glfwInit())
 		return 1;
@@ -132,7 +184,7 @@ int main(int, char**)
 	ImGui_ImplGlfw_InitForOpenGL(window, true);
 	ImGui_ImplOpenGL3_Init(glsl_version);
 
-	try { room.init(); } catch(const std::exception& e) { std::cerr << e.what() << std::endl; glfwTerminate(); return 1; }
+	try { room.init(); } catch(const std::exception& e) { showError(e.what()); glfwTerminate(); return 1; }
 	double lastTime=glfwGetTime();
 	// Main loop
 	while (!glfwWindowShouldClose(window))
